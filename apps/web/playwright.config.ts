@@ -32,19 +32,23 @@ const google = {
   GOOGLE_TEST_SERVER_URL: `http://localhost:${fakeGooglePort}`,
 };
 
+const ALONE = /forwarding\.spec\.ts$/;
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  reporter: process.env.CI ? [['list'], ['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: webUrl,
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile', use: { ...devices['Pixel 7'] } },
+    { name: 'desktop', testIgnore: ALONE, use: { ...devices['Desktop Chrome'] } },
+    { name: 'mobile', testIgnore: ALONE, use: { ...devices['Pixel 7'] } },
+    // After all others: it counts requests, and every other test clears those counters.
+    { name: 'alone', testMatch: ALONE, dependencies: ['desktop', 'mobile'] },
   ],
   // The servers run from their production builds (pnpm build first).
   webServer: [

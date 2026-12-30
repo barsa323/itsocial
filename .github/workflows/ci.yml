@@ -80,6 +80,15 @@ jobs:
             docker build --target "$target" -t "itp/$target:ci" .
           done
 
+      - name: Test server starts (the Codespaces setup, without GitHub's port forwarding)
+        env:
+          DEMO_SITE_HOST: demo-8080.app.github.dev
+          DEMO_FILES_HOST: demo-8081.app.github.dev
+        run: |
+          docker compose stop
+          bash .devcontainer/start.sh
+          curl --fail --silent --show-error http://localhost:8080/ > /dev/null
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v7

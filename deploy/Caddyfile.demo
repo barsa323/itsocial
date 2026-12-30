@@ -1,0 +1,61 @@
+# The test server's proxy (deploy/compose.demo.yml). GitHub's port forwarding ends HTTPS and may
+# replace Host and Origin with localhost:<port>. The site and the signed file links need the
+# public names, so they are put back here.
+{
+	auto_https off
+	admin off
+	servers {
+		# The visitor's address, for rate limits: taken from GitHub's header, read from the right,
+		# so a visitor cannot choose their own.
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+
+(public_name) {
+	header {
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	# Only this port forwarding's own localhost name is replaced: any other Origin stays as it is
+	# and the API refuses it.
+	request_header Origin "^https?://localhost(:[0-9]+)?$" "https://{$SITE_HOST}"
+}
+
+(forwarded) {
+	header_up X-Forwarded-Proto https
+	header_up X-Forwarded-For {client_ip}
+}
+
+:8080 {
+	import public_name
+	encode zstd gzip
+
+	handle /api/v1/* {
+		reverse_proxy api:4000 {
+			import forwarded
+			header_up Host {$SITE_HOST}
+			header_up X-Forwarded-Host {$SITE_HOST}
+		}
+	}
+	handle /api/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy web:3000 {
+			import forwarded
+			header_up Host {$SITE_HOST}
+			header_up X-Forwarded-Host {$SITE_HOST}
+		}
+	}
+}
+
+:8081 {
+	import public_name
+	header Content-Security-Policy "default-src 'none'; sandbox"
+	reverse_proxy seaweedfs:8333 {
+		import forwarded
+		header_up Host {$FILES_HOST}
+		header_up X-Forwarded-Host {$FILES_HOST}
+	}
+}

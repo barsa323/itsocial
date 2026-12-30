@@ -1,0 +1,22 @@
+{
+  // A temporary, free test server: GitHub → Code → Codespaces → Create codespace (README).
+  // Not for production: deploy/README.md describes a real server.
+  "name": "Test site",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  // ClamAV alone needs 2-3 GB of memory, and the images are built here.
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "forwardPorts": [8080, 8081, 8025],
+  "portsAttributes": {
+    "8080": { "label": "Site", "onAutoForward": "silent" },
+    "8081": { "label": "Files", "onAutoForward": "silent" },
+    // Holds everyone's verification links: must stay private.
+    "8025": { "label": "Mail (private)", "onAutoForward": "silent" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  // Runs in a visible terminal each time the codespace is opened; safe to repeat.
+  "postAttachCommand": "bash .devcontainer/start.sh"
+}

@@ -1,0 +1,26 @@
+# A temporary test server (GitHub Codespaces, .devcontainer/start.sh). NEVER real users' data.
+#   docker compose -f deploy/compose.prod.yml -f deploy/compose.demo.yml --env-file deploy/.env.demo up -d --build --wait
+# The production images, but HTTPS ends at GitHub's port forwarding, email stays in Mailpit and
+# there is no backup.
+name: itp-demo
+
+services:
+  caddy:
+    environment:
+      SITE_HOST: ${DEMO_SITE_HOST:?set in deploy/.env.demo}
+      FILES_HOST: ${DEMO_FILES_HOST:?set in deploy/.env.demo}
+    ports: !override
+      - '127.0.0.1:8080:8080'
+      - '127.0.0.1:8081:8081'
+    volumes:
+      - ./Caddyfile.demo:/etc/caddy/Caddyfile:ro
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8025:8025'
+    networks: [internal]
+
+  backup:
+    profiles: [backup]

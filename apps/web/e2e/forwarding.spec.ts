@@ -8,13 +8,11 @@ import { resetRateLimits } from './support';
  *
  * The test plays the reverse proxy: it sends X-Forwarded-For itself, as Caddy does. Against a
  * deployment the proxy replaces that header, so there it is checked by hand (deploy/README.md).
+ * It runs alone, after the other tests (project "alone"): they clear the counters it checks.
  */
 test.skip(!!process.env.E2E_BEHIND_PROXY, 'the reverse proxy replaces X-Forwarded-For');
 
-test('server-rendered search counts each visitor on their own address', async ({
-  request,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== 'desktop', 'no browser involved: one run is enough');
+test('server-rendered search counts each visitor on their own address', async ({ request }) => {
   test.setTimeout(120_000);
   await resetRateLimits();
   const run = Date.now().toString(36);

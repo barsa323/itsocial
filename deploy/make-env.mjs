@@ -6,6 +6,8 @@
 //       [--files-domain files.example.mn]   (default: files.<domain>)
 //   node deploy/make-env.mjs --local-test   (deploy/.env.localtest: this stack on this computer,
 //                                            https://localhost:8443, see deploy/README.md)
+//   node deploy/make-env.mjs --demo --domain <site host> --files-domain <files host>
+//                                           (deploy/.env.demo: .devcontainer/start.sh)
 //
 // SMTP_* stay empty until the email service is chosen (DECISIONS: before launch). The API and
 // the worker refuse to start until they are filled in, naming the missing settings.
@@ -21,6 +23,7 @@ const option = (name) => {
   return index >= 0 ? args[index + 1] : undefined;
 };
 const localTest = args.includes('--local-test');
+const demo = args.includes('--demo');
 const force = args.includes('--force');
 
 const fail = (message) => {
@@ -36,9 +39,9 @@ if (localTest) {
   filesHost = 'files.localhost:8443';
   acmeEmail = 'local-test@localhost';
 } else {
-  appName = option('--app-name');
+  appName = demo ? 'IT платформ (туршилт)' : option('--app-name');
   const domain = option('--domain');
-  acmeEmail = option('--acme-email');
+  acmeEmail = demo ? 'unused@localhost' : option('--acme-email');
   if (!appName || !domain || !acmeEmail) {
     fail(
       'Usage: node deploy/make-env.mjs --app-name "<name>" --domain <domain> --acme-email <email>',
@@ -52,7 +55,7 @@ if (localTest) {
   if (filesHost === siteHost) fail('The files domain must differ from the site domain.');
 }
 
-const target = path.join(here, localTest ? '.env.localtest' : '.env');
+const target = path.join(here, localTest ? '.env.localtest' : demo ? '.env.demo' : '.env');
 if (existsSync(target) && !force)
   fail(`${path.relative(process.cwd(), target)} exists. Use --force to replace it.`);
 
@@ -76,10 +79,11 @@ const values = {
   ...(localTest
     ? { CADDY_HTTP_PORT: '8080', CADDY_HTTPS_PORT: '8443', CADDY_LOCAL_CERTS: 'local_certs' }
     : {}),
+  ...(demo ? { DEMO_SITE_HOST: siteHost, DEMO_FILES_HOST: filesHost } : {}),
 
   // Application (same names as .env.example)
   APP_NAME: quote(appName),
-  APP_ENV: localTest ? 'staging' : 'production',
+  APP_ENV: localTest || demo ? 'staging' : 'production',
   WEB_ORIGIN: `https://${siteHost}`,
   API_URL: 'http://api:4000',
   API_PORT: '4000',
@@ -99,10 +103,11 @@ const values = {
   S3_BUCKET_PUBLIC: 'itp-public',
   CLAMAV_HOST: 'clamav',
   CLAMAV_PORT: '3310',
-  // Local test: the development Mailpit on this computer. Production: the chosen provider.
-  SMTP_HOST: localTest ? 'host.docker.internal' : '',
-  SMTP_PORT: localTest ? '1025' : '587',
-  SMTP_FROM: localTest ? 'no-reply@localhost' : '',
+  // Local test: the development Mailpit on this computer. Demo: its own Mailpit. Production: the
+  // chosen provider.
+  SMTP_HOST: localTest ? 'host.docker.internal' : demo ? 'mailpit' : '',
+  SMTP_PORT: localTest || demo ? '1025' : '587',
+  SMTP_FROM: localTest || demo ? 'no-reply@localhost' : '',
   SMTP_SECURE: 'false',
   SMTP_USER: '',
   SMTP_PASSWORD: '',
@@ -142,4 +147,5 @@ const lines = [
 ];
 writeFileSync(target, lines.join('\n'), { mode: 0o600 });
 console.log(`Created ${path.relative(process.cwd(), target)}.`);
-if (!localTest) console.log('Fill in SMTP_* and BACKUP_* before starting (deploy/README.md).');
+if (!localTest && !demo)
+  console.log('Fill in SMTP_* and BACKUP_* before starting (deploy/README.md).');
