@@ -1,0 +1,16 @@
+# Docker build context: only the source. Never secrets, never local build output.
+.git
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+packages/db/src/generated
+.env
+.env.*
+!.env.example
+deploy/.env
+**/test-results
+**/playwright-report
+**/blob-report
+**/coverage
+deploy/backup-key

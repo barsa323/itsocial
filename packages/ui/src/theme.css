@@ -1,0 +1,42 @@
+/*
+ * Дизайны өнгө, фонт. Tailwind v4 эдгээрээс bg-bg, bg-card, text-fg, text-muted,
+ * border-border, bg-accent гэх мэт класс үүсгэнэ.
+ * Онцлох өнгө зөвхөн нэг (--itp-accent). --itp-danger нь зөвхөн алдааны төлөвт.
+ */
+@theme inline {
+  --color-bg: var(--itp-bg);
+  --color-card: var(--itp-card);
+  --color-border: var(--itp-border);
+  --color-fg: var(--itp-fg);
+  --color-muted: var(--itp-muted);
+  --color-accent: var(--itp-accent);
+  --color-accent-fg: var(--itp-accent-fg);
+  --color-danger: var(--itp-danger);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --itp-bg: #0f1115;
+  --itp-card: #171a21;
+  --itp-border: #262b36;
+  --itp-fg: #e6e8ee;
+  --itp-muted: #9aa3b2;
+  --itp-accent: #5b8cff;
+  --itp-accent-fg: #0f1115;
+  --itp-danger: #e5484d;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --itp-bg: #f7f8fa;
+  --itp-card: #ffffff;
+  --itp-border: #e2e5eb;
+  --itp-fg: #14171d;
+  --itp-muted: #5a6372;
+  --itp-accent: #3366e0;
+  --itp-accent-fg: #ffffff;
+  --itp-danger: #c62a2f;
+}

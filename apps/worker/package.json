@@ -1,0 +1,33 @@
+{
+  "name": "@itp/worker",
+  "version": "0.0.0",
+  "private": true,
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir src",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
+  },
+  "dependencies": {
+    "@itp/config": "workspace:*",
+    "@itp/db": "workspace:*",
+    "@itp/i18n": "workspace:*",
+    "@itp/scanner": "workspace:*",
+    "@itp/storage": "workspace:*",
+    "@itp/types": "workspace:*",
+    "bullmq": "^6.9.0",
+    "ioredis": "^6.2.0",
+    "nodemailer": "^10.6.10",
+    "sharp": "0.35.6"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@types/nodemailer": "^8.0.2",
+    "tsx": "^4.23.16"
+  }
+}

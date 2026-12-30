@@ -1,0 +1,117 @@
+@import 'tailwindcss';
+@import '@itp/ui/theme.css';
+
+/* Дундын компонентуудын классыг Tailwind олж үүсгэхийн тулд эх кодыг нь заана. */
+@source '../../../../packages/ui/src';
+
+/*
+ * Inter's contextual alternates turn the x between digits into a multiplication sign, so a
+ * username such as "dev5x8" showed as "dev5×8". Names, tags and versions must read as typed.
+ */
+body {
+  font-feature-settings: 'calt' 0;
+}
+
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+}
+
+/* ---------------------------------------------------------------- Markdown (user content) */
+
+.markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.markdown > * + * {
+  margin-top: 0.75rem;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--color-fg);
+}
+.markdown h1 {
+  font-size: 1.375rem;
+}
+.markdown h2 {
+  font-size: 1.2rem;
+}
+.markdown h3,
+.markdown h4 {
+  font-size: 1.05rem;
+}
+.markdown a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdown ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.markdown ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.markdown blockquote {
+  border-left: 3px solid var(--color-border);
+  padding-left: 0.75rem;
+  color: var(--color-muted);
+}
+.markdown :not(pre) > code {
+  border-radius: 0.25rem;
+  background: var(--color-bg);
+  padding: 0.1rem 0.35rem;
+  font-size: 0.875em;
+}
+.markdown pre {
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-bg);
+  padding: 0.75rem 1rem;
+  font-size: 0.85rem;
+  line-height: 1.55;
+}
+.markdown table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--color-border);
+  padding: 0.35rem 0.6rem;
+}
+.markdown hr {
+  border-color: var(--color-border);
+}
+
+/* Code colours: one accent plus muted tones, so code stays calm next to the single brand colour. */
+.markdown .hljs-keyword,
+.markdown .hljs-built_in,
+.markdown .hljs-selector-tag {
+  color: var(--color-accent);
+}
+.markdown .hljs-string,
+.markdown .hljs-attr,
+.markdown .hljs-template-variable {
+  color: color-mix(in oklab, var(--color-fg) 75%, var(--color-accent));
+}
+.markdown .hljs-comment,
+.markdown .hljs-quote {
+  color: var(--color-muted);
+  font-style: italic;
+}
+.markdown .hljs-number,
+.markdown .hljs-literal,
+.markdown .hljs-title,
+.markdown .hljs-type {
+  color: color-mix(in oklab, var(--color-fg) 55%, var(--color-accent));
+  font-weight: 500;
+}

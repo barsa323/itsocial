@@ -1,0 +1,49 @@
+# Reverse proxy and HTTPS (Let's Encrypt certificates, renewed automatically).
+# Addresses come from deploy/.env (SITE_ADDRESS, FILES_ADDRESS, ACME_EMAIL).
+{
+	email {$ACME_EMAIL}
+	http_port {$CADDY_HTTP_PORT:80}
+	https_port {$CADDY_HTTPS_PORT:443}
+	# Local test only (deploy/compose.test.yml): certificates from Caddy's own CA.
+	{$CADDY_LOCAL_CERTS}
+}
+
+(common_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}
+
+# The site. The browser talks to the API on this same address (Z9): /api/v1 goes straight to the
+# API, everything else to the web server. Caddy replaces any X-Forwarded-For a client sends with
+# the address it sees, so the API (TRUST_PROXY_HOPS=1) and the web server get the real visitor.
+{$SITE_ADDRESS} {
+	import common_headers
+	encode zstd gzip
+
+	handle /api/v1/* {
+		reverse_proxy api:4000
+	}
+	# The OpenAPI pages (/api/docs) are for development and stay unreachable here.
+	handle /api/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# Files come from a separate domain (B: security), so a harmful file never runs with the main
+# site's cookies. Only signed links work here: the store refuses anything unsigned. The Host
+# header is passed on unchanged because it is part of every signature.
+{$FILES_ADDRESS} {
+	import common_headers
+	header {
+		# Nothing served here may run as a page, even if a browser tried to render it.
+		Content-Security-Policy "default-src 'none'; sandbox"
+		Cross-Origin-Resource-Policy same-site
+	}
+	reverse_proxy seaweedfs:8333
+}

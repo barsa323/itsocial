@@ -1,0 +1,671 @@
+// Өгөгдлийн сангийн schema. Хүснэгтүүдийг алхам бүрт өөрийн migration-оор нэмнэ.
+// Холболтын хаяг prisma.config.ts-д, DATABASE_URL орчны хувьсагчаас уншина.
+// ID нь PostgreSQL 18-ийн uuidv7(): цаг хугацааны дарааллаар эрэмбэлэгдэнэ.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated"
+  moduleFormat = "cjs"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- Хэрэглэгч (2-р алхам)
+
+enum UserStatus {
+  active
+  suspended
+
+  @@map("user_status")
+}
+
+/// Хадгалагддаг үүргүүд. Visitor нь бүртгэлгүй хүн, Member нь email_verified_at-аас гарна.
+enum Role {
+  developer
+  verified_developer
+  moderator
+  platform_admin
+
+  @@map("role")
+}
+
+model User {
+  id              String     @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  email           String     @unique @db.Citext
+  username        String     @unique @db.Citext
+  /// Google-ээр бүртгүүлээд нууц үг тавиагүй бол null: нууц үгээр нэвтрэх боломжгүй.
+  passwordHash    String?    @map("password_hash")
+  status          UserStatus @default(active)
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  profile             Profile?
+  roles               UserRole[]          @relation("RoleHolder")
+  grantedRoles        UserRole[]          @relation("RoleGranter")
+  follows             Follow[]
+  sessions            Session[]
+  verificationTokens  VerificationToken[]
+  twoFactor           TwoFactorSecret?
+  recoveryCodes       RecoveryCode[]
+  auditLogs           AuditLog[]
+  posts               Post[]
+  answers             Answer[]
+  comments            Comment[]
+  reactions           Reaction[]
+  apps                App[]
+  downloads           Download[]
+  reviewedVersions    AppVersion[]        @relation("VersionReviewer")
+  reports             Report[]            @relation("Reporter")
+  resolvedReports     Report[]            @relation("ReportResolver")
+  notifications       Notification[]      @relation("NotificationRecipient")
+  causedNotifications Notification[]      @relation("NotificationActor")
+  postImages          PostImage[]
+  identities          ExternalIdentity[]
+
+  @@map("users")
+}
+
+enum IdentityProvider {
+  google
+
+  @@map("identity_provider")
+}
+
+/// Гадны үйлчилгээгээр нэвтрэх холбоос. Зөвхөн тэндхийн дугаарыг хадгална: нэр, зураг, токен байхгүй.
+model ExternalIdentity {
+  id        String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  provider  IdentityProvider
+  /// Google-ийн "sub": имэйл солигдсон ч хэвээр үлддэг дугаар.
+  subject   String           @db.VarChar(255)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, subject])
+  @@unique([userId, provider])
+  @@map("external_identities")
+}
+
+model Profile {
+  userId      String   @id @map("user_id") @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(80)
+  bio         String   @default("") @db.VarChar(1000)
+  skills      String[] @default([])
+  githubUrl   String?  @map("github_url") @db.VarChar(200)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Хүний нэрийн хэсгээр хайх (5-р алхам).
+  @@index([displayName(ops: raw("gin_trgm_ops"))], map: "profiles_display_name_trgm_idx", type: Gin)
+  @@map("profiles")
+}
+
+model UserRole {
+  userId      String   @map("user_id") @db.Uuid
+  role        Role
+  /// NULL: системээс автоматаар олгосон (жишээ нь Developer болох нөхцөл хангасан).
+  grantedById String?  @map("granted_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user      User  @relation("RoleHolder", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy User? @relation("RoleGranter", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@id([userId, role])
+  @@map("user_roles")
+}
+
+/// 3-р алхамд tag, 4-р алхамд app нэмэгдэнэ.
+enum FollowTargetType {
+  user
+  tag
+
+  @@map("follow_target_type")
+}
+
+model Follow {
+  followerId String           @map("follower_id") @db.Uuid
+  targetType FollowTargetType @map("target_type")
+  targetId   String           @map("target_id") @db.Uuid
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  follower User @relation(fields: [followerId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, targetType, targetId])
+  @@index([targetType, targetId])
+  @@map("follows")
+}
+
+// ---------------------------------------------------------------- Нэвтрэлт (2-р алхам)
+
+model Session {
+  id               String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  /// SHA-256 of the refresh token. The token itself is never stored.
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  /// Set when the session passed a two-factor check.
+  mfaVerifiedAt    DateTime? @map("mfa_verified_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastUsedAt       DateTime  @default(now()) @map("last_used_at") @db.Timestamptz(3)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+enum TokenPurpose {
+  email_verification
+  password_reset
+
+  @@map("token_purpose")
+}
+
+model VerificationToken {
+  id        String       @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId    String       @map("user_id") @db.Uuid
+  purpose   TokenPurpose
+  /// SHA-256 of the token sent by email. The token itself is never stored.
+  tokenHash String       @unique @map("token_hash")
+  expiresAt DateTime     @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime?    @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("verification_tokens")
+}
+
+model TwoFactorSecret {
+  userId          String    @id @map("user_id") @db.Uuid
+  /// AES-256-GCM: "iv.tag.ciphertext" in base64.
+  secretEncrypted String    @map("secret_encrypted")
+  /// NULL until the user confirms a first code.
+  enabledAt       DateTime? @map("enabled_at") @db.Timestamptz(3)
+  /// Last accepted TOTP time step, so a code cannot be used twice.
+  lastUsedStep    BigInt?   @map("last_used_step")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("two_factor_secrets")
+}
+
+model RecoveryCode {
+  id       String    @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId   String    @map("user_id") @db.Uuid
+  /// SHA-256 of the recovery code.
+  codeHash String    @map("code_hash")
+  usedAt   DateTime? @map("used_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, codeHash])
+  @@map("two_factor_recovery_codes")
+}
+
+// ---------------------------------------------------------------- Хяналтын лог
+
+/// Модератор, админы үйлдэл. Засах, устгах API байхгүй; сангийн trigger мөн хориглоно.
+model AuditLog {
+  id         String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  /// NULL: серверийн командаар хийсэн үйлдэл (жишээ нь анхны админыг томилох).
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String   @db.VarChar(64)
+  targetType String   @map("target_type") @db.VarChar(32)
+  targetId   String   @map("target_id") @db.Uuid
+  reason     String?  @db.VarChar(1000)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([targetType, targetId])
+  @@index([actorId, createdAt])
+  @@index([createdAt, id])
+  @@map("audit_logs")
+}
+
+// ---------------------------------------------------------------- Контент (3-р алхам)
+
+/// Нэг хүснэгтэд бүх төрөл: нүүр хуудасны урсгал нэг хүснэгтээс уншигдана.
+enum PostType {
+  news
+  blog
+  question
+  snippet
+
+  @@map("post_type")
+}
+
+/// deleted: эзэн нь устгасан. API гарчиг, агуулгыг нь хэнд ч буцаахгүй.
+/// deleted: зохиогч устгасан. removed: модератор нуусан (сэргээж болно).
+enum ContentStatus {
+  published
+  deleted
+  removed
+
+  @@map("content_status")
+}
+
+enum ContentTargetType {
+  post
+  answer
+  comment
+
+  @@map("content_target_type")
+}
+
+enum ReactionKind {
+  like
+
+  @@map("reaction_kind")
+}
+
+/// Шошго авах зүйлс. Программ (app) 4-р алхамд нэмэгдэнэ.
+enum TaggableType {
+  post
+
+  @@map("taggable_type")
+}
+
+model Post {
+  id             String                   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  authorId       String                   @map("author_id") @db.Uuid
+  type           PostType
+  title          String                   @db.VarChar(200)
+  /// Markdown. HTML болгож харуулахдаа цэвэрлэнэ, түүхий HTML-ийг хэзээ ч гүйцэтгэхгүй.
+  body           String
+  /// Картанд харуулах энгийн текст. Бичих, засах үед body-оос гаргана.
+  excerpt        String                   @default("") @db.VarChar(300)
+  status         ContentStatus            @default(published)
+  /// Бодит тоолуур: мөр нэмэгдэх, хасагдах бүрт нэг transaction-д өөрчлөгдөнө.
+  answerCount    Int                      @default(0) @map("answer_count")
+  commentCount   Int                      @default(0) @map("comment_count")
+  likeCount      Int                      @default(0) @map("like_count")
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  editedAt       DateTime?                @map("edited_at") @db.Timestamptz(3)
+  /// Хайлтын баримт: PostgreSQL title, body-оос бичих бүрт өөрөө бодно (GENERATED ... STORED,
+  /// migration 20261228060000). Код хэзээ ч бичихгүй, уншихгүй; зөвхөн хайлтын SQL ашиглана.
+  /// Prisma GENERATED баганыг default гэж уншдаг тул илэрхийллийг яг PostgreSQL-ийн хэлбэрээр бичсэн.
+  searchDocument Unsupported("tsvector")? @default(dbgenerated("post_search_document((title)::text, body)")) @map("search_document")
+
+  author  User        @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  answers Answer[]
+  images  PostImage[]
+
+  @@index([type, createdAt])
+  @@index([createdAt, id])
+  @@index([authorId, createdAt])
+  @@map("posts")
+}
+
+model Answer {
+  id           String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  postId       String        @map("post_id") @db.Uuid
+  authorId     String        @map("author_id") @db.Uuid
+  body         String
+  /// Нэг асуултад ганц зөв хариулт: migration дахь partial unique index баталгаажуулна.
+  isAccepted   Boolean       @default(false) @map("is_accepted")
+  status       ContentStatus @default(published)
+  commentCount Int           @default(0) @map("comment_count")
+  likeCount    Int           @default(0) @map("like_count")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  editedAt     DateTime?     @map("edited_at") @db.Timestamptz(3)
+
+  post   Post @relation(fields: [postId], references: [id], onDelete: Restrict)
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([postId, createdAt])
+  @@index([authorId, createdAt])
+  @@map("answers")
+}
+
+/// Нийтлэл эсвэл хариулт дээрх сэтгэгдэл. Сэтгэгдэл дээр сэтгэгдэл бичихгүй.
+model Comment {
+  id         String            @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  authorId   String            @map("author_id") @db.Uuid
+  targetType ContentTargetType @map("target_type")
+  targetId   String            @map("target_id") @db.Uuid
+  body       String
+  status     ContentStatus     @default(published)
+  likeCount  Int               @default(0) @map("like_count")
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  author User @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([targetType, targetId, createdAt])
+  @@map("comments")
+}
+
+model Reaction {
+  userId     String            @map("user_id") @db.Uuid
+  targetType ContentTargetType @map("target_type")
+  targetId   String            @map("target_id") @db.Uuid
+  kind       ReactionKind
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, targetType, targetId, kind])
+  @@index([targetType, targetId])
+  @@map("reactions")
+}
+
+model Tag {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  name      String   @unique @db.Citext
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  taggings Tagging[]
+
+  @@map("tags")
+}
+
+model Tagging {
+  tagId      String       @map("tag_id") @db.Uuid
+  targetType TaggableType @map("target_type")
+  targetId   String       @map("target_id") @db.Uuid
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tag Tag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([tagId, targetType, targetId])
+  @@index([targetType, targetId])
+  @@map("taggings")
+}
+
+// ---------------------------------------------------------------- Программ (4-р алхам)
+
+/// draft: нийтлэгдсэн хувилбаргүй. published: дор хаяж нэг хувилбар нийтлэгдсэн.
+/// removed: эзэн эсвэл модератор хассан (5-р алхам).
+/// Нийтлэлийн зургийн төлөв (DECISIONS.md, Z1).
+enum ImageStatus {
+  uploading
+  scanning
+  ready
+  rejected
+  failed
+
+  @@map("image_status")
+}
+
+/// Нийтлэлийн зураг. Хэрэглэгч хаалттай сан руу хуулна, worker вирус шалгаад EXIF-гүйгээр дахин
+/// хадгалсан хуулбарыг нийтийн санд бичнэ. Зөвхөн ready төлөвтэйг нь бусдад харуулна.
+model PostImage {
+  id          String      @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  ownerId     String      @map("owner_id") @db.Uuid
+  /// Нийтлэлд хавсаргаагүй бол null. Хэзээ ч хавсаргаагүй зургийг нэг өдрийн дараа устгана.
+  postId      String?     @map("post_id") @db.Uuid
+  position    Int         @default(0) @db.SmallInt
+  status      ImageStatus @default(uploading)
+  /// Хэрэглэгчийн мэдэгдсэн төрөл: image/jpeg, image/png, image/webp, image/gif.
+  contentType String      @map("content_type") @db.VarChar(32)
+  /// Мэдэгдсэн хэмжээ (байт). Хуулах линкийн гарын үсэгт орно.
+  size        Int
+  alt         String      @default("") @db.VarChar(200)
+  /// Worker-ийн шалгасан, хуулсан байтын SHA-256.
+  sha256      String?     @db.Char(64)
+  /// Татгалзсан, бүтэлгүйтсэн шалтгааны код эсвэл вирусийн нэр.
+  scanResult  String?     @map("scan_result") @db.VarChar(200)
+  /// Дахин хадгалсан хуулбарын хэмжээ.
+  width       Int?
+  height      Int?
+  bytes       Int?
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Анх нийтлэлд хавсаргасан цаг. Нэг удаа хавсаргасан зураг устахгүй (K7).
+  attachedAt  DateTime?   @map("attached_at") @db.Timestamptz(3)
+  processedAt DateTime?   @map("processed_at") @db.Timestamptz(3)
+
+  owner User  @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  post  Post? @relation(fields: [postId], references: [id], onDelete: Restrict)
+
+  @@index([postId, position])
+  @@index([ownerId, createdAt])
+  @@index([status, createdAt])
+  @@map("post_images")
+}
+
+enum AppStatus {
+  draft
+  published
+  removed
+
+  @@map("app_status")
+}
+
+/// A6-ийн төлөвийн машин. Шилжилт бүрийг API ба worker нөхцөлтэй UPDATE-ээр хийнэ.
+enum VersionStatus {
+  draft
+  scanning
+  scan_failed
+  rejected
+  in_review
+  published
+  taken_down
+
+  @@map("version_status")
+}
+
+/// Файл бүрийн шалгалтын төлөв (V3). clean биш файл хэзээ ч нийтийн санд орохгүй.
+enum FileScanStatus {
+  awaiting_upload
+  scanning
+  clean
+  infected
+  invalid
+  scan_failed
+  /// GitHub холбоос: манай сайт шалгаагүй.
+  not_scanned
+
+  @@map("file_scan_status")
+}
+
+enum FilePlatform {
+  windows
+  macos
+  linux
+  android
+  any
+
+  @@map("file_platform")
+}
+
+model App {
+  id             String                   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  ownerId        String                   @map("owner_id") @db.Uuid
+  slug           String                   @unique @db.Citext
+  name           String                   @db.VarChar(80)
+  summary        String                   @db.VarChar(200)
+  /// Markdown. Нийтлэлийн адил цэвэрлэж харуулна.
+  description    String                   @default("")
+  category       String                   @db.VarChar(32)
+  status         AppStatus                @default(draft)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  publishedAt    DateTime?                @map("published_at") @db.Timestamptz(3)
+  /// Хайлтын баримт: name, summary, description-оос PostgreSQL өөрөө бодно (Post-ийнхтэй адил).
+  searchDocument Unsupported("tsvector")? @default(dbgenerated("app_search_document((name)::text, (summary)::text, description)")) @map("search_document")
+
+  owner    User         @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  versions AppVersion[]
+
+  @@index([category, status])
+  @@index([status, publishedAt])
+  @@index([ownerId])
+  @@map("apps")
+}
+
+model AppVersion {
+  id           String        @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  appId        String        @map("app_id") @db.Uuid
+  version      String        @db.VarChar(32)
+  changelog    String        @default("")
+  scanStatus   VersionStatus @default(draft) @map("scan_status")
+  /// virus_found, invalid_file, moderator
+  rejectCode   String?       @map("reject_code") @db.VarChar(32)
+  rejectReason String?       @map("reject_reason") @db.VarChar(1000)
+  submittedAt  DateTime?     @map("submitted_at") @db.Timestamptz(3)
+  reviewedById String?       @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime?     @map("reviewed_at") @db.Timestamptz(3)
+  publishedAt  DateTime?     @map("published_at") @db.Timestamptz(3)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  app        App       @relation(fields: [appId], references: [id], onDelete: Restrict)
+  reviewedBy User?     @relation("VersionReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+  files      AppFile[]
+
+  @@unique([appId, version])
+  @@index([scanStatus, submittedAt])
+  @@map("app_versions")
+}
+
+model AppFile {
+  id                 String         @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  versionId          String         @map("version_id") @db.Uuid
+  /// GitHub төслийн эсвэл хувилбарын хуудас. Байвал энэ мөр нь хуулсан файл биш, шалгаагүй холбоос.
+  externalUrl        String?        @map("external_url") @db.VarChar(500)
+  /// Хаалттай сан дахь түлхүүр. Хөгжүүлэгч зөвхөн энд хуулна.
+  storageKey         String?        @unique @map("storage_key") @db.VarChar(300)
+  /// Нийтийн сан дахь түлхүүр: зөвхөн шалгалт давж, хэш таарсны дараа бичигдэнэ.
+  publicKey          String?        @unique @map("public_key") @db.VarChar(300)
+  fileName           String         @map("file_name") @db.VarChar(200)
+  fileType           String         @map("file_type") @db.VarChar(16)
+  size               BigInt?
+  /// Worker-ийн шалгасан байтын SHA-256.
+  sha256             String?        @db.Char(64)
+  platform           FilePlatform
+  scanStatus         FileScanStatus @default(awaiting_upload) @map("scan_status")
+  /// Вирусийн нэр эсвэл татгалзсан шалтгааны код.
+  scanResult         String?        @map("scan_result") @db.VarChar(200)
+  scannedAt          DateTime?      @map("scanned_at") @db.Timestamptz(3)
+  downloadsSuspended Boolean        @default(false) @map("downloads_suspended")
+  /// Нийтэлсний дараах дахин шалгалт (5-р алхам): clean, file_changed, infected:<нэр>, failed:<код>.
+  rescanResult       String?        @map("rescan_result") @db.VarChar(200)
+  rescannedAt        DateTime?      @map("rescanned_at") @db.Timestamptz(3)
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  version   AppVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  downloads Download[]
+
+  @@unique([versionId, platform], map: "app_files_version_platform_key")
+  @@map("app_files")
+}
+
+model Download {
+  id        String   @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  fileId    String   @map("file_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  file AppFile @relation(fields: [fileId], references: [id], onDelete: Restrict)
+  user User    @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([fileId, createdAt])
+  @@index([userId, createdAt])
+  @@map("downloads")
+}
+
+// ---------------------------------------------------------------- Гомдол, мэдэгдэл (5-р алхам)
+
+enum ReportTargetType {
+  post
+  answer
+  comment
+  app
+  user
+
+  @@map("report_target_type")
+}
+
+enum ReportReason {
+  spam
+  abuse
+  malware
+  copyright
+  illegal
+  other
+
+  @@map("report_reason")
+}
+
+enum ReportStatus {
+  open
+  resolved
+  dismissed
+
+  @@map("report_status")
+}
+
+/// Хэн гомдол гаргасныг зөвхөн модератор харна. Гомдол гаргагдсан хүнд хэзээ ч харагдахгүй.
+model Report {
+  id           String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  reporterId   String           @map("reporter_id") @db.Uuid
+  targetType   ReportTargetType @map("target_type")
+  targetId     String           @map("target_id") @db.Uuid
+  reason       ReportReason
+  details      String           @default("") @db.VarChar(1000)
+  status       ReportStatus     @default(open)
+  resolvedById String?          @map("resolved_by_id") @db.Uuid
+  resolvedAt   DateTime?        @map("resolved_at") @db.Timestamptz(3)
+  /// Модераторын тайлбар. audit_logs-д мөн хадгалагдана.
+  resolution   String?          @db.VarChar(1000)
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  reporter   User  @relation("Reporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  resolvedBy User? @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId, status])
+  @@map("reports")
+}
+
+enum NotificationKind {
+  answer_created
+  comment_created
+  answer_accepted
+  user_followed
+  version_published
+  version_rejected
+  version_scan_failed
+  content_removed
+  content_restored
+  app_removed
+  app_restored
+  downloads_suspended
+  downloads_resumed
+  version_taken_down
+  report_resolved
+
+  @@map("notification_kind")
+}
+
+model Notification {
+  id         String           @id @default(dbgenerated("uuidv7()")) @db.Uuid
+  userId     String           @map("user_id") @db.Uuid
+  kind       NotificationKind
+  /// Үйлдэл хийсэн хүн. Модерацын мэдэгдэлд хоосон: модераторын нэрийг харуулахгүй.
+  actorId    String?          @map("actor_id") @db.Uuid
+  targetType String           @map("target_type") @db.VarChar(32)
+  targetId   String           @map("target_id") @db.Uuid
+  /// Харуулахад хэрэгтэй богино утгууд: гарчиг, программын нэр, хувилбар, шалтгаан.
+  data       Json             @default("{}")
+  readAt     DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User  @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  actor User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([userId, readAt])
+  @@map("notifications")
+}

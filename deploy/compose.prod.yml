@@ -1,0 +1,213 @@
+# Production on one Linux server (Docker Compose). Run from the repository root:
+#   docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d --build --wait
+# Settings and secrets: deploy/.env (create with: node deploy/make-env.mjs). Steps: deploy/README.md.
+# Only Caddy is reachable from outside (ports 80, 443). Every other service is on the internal
+# network only.
+name: itp-prod
+
+x-app: &app
+  restart: unless-stopped
+  env_file: ${ENV_FILE:-.env}
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  networks: [internal]
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in deploy/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in deploy/.env}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+
+  redis:
+    image: redis:8.12
+    restart: unless-stopped
+    command:
+      [
+        'redis-server',
+        '--requirepass',
+        '${REDIS_PASSWORD:?set in deploy/.env}',
+        '--appendonly',
+        'yes',
+      ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$${REDIS_PASSWORD}" --no-auth-warning ping | grep -q PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.59
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/infra/start.sh']
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in deploy/.env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set in deploy/.env}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_QUARANTINE:?set in deploy/.env}
+      S3_BUCKET_PUBLIC: ${S3_BUCKET_PUBLIC:?set in deploy/.env}
+      # Browsers upload from the site to the files domain.
+      S3_ALLOWED_ORIGINS: ${WEB_ORIGIN:?set in deploy/.env}
+    volumes:
+      - ../infra/seaweedfs/start.sh:/infra/start.sh:ro
+      - seaweedfs-data:/data
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'wget -S -q -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q "HTTP/1.1 403"',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [internal]
+
+  clamav:
+    image: clamav/clamav:1.5.5
+    restart: unless-stopped
+    entrypoint: ['/bin/sh', '/infra/start.sh']
+    environment:
+      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-524288000}
+    volumes:
+      - ../infra/clamav/start.sh:/infra/start.sh:ro
+      - clamav-db:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', 'clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 6m
+    networks: [internal]
+
+  # Applies database migrations, then exits. The API and the worker start only after it succeeded.
+  migrate:
+    build: { context: .., target: migrate }
+    image: itp/migrate:${IMAGE_TAG:-latest}
+    env_file: ${ENV_FILE:-.env}
+    restart: 'no'
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [internal]
+
+  # The health check asks only "does the API answer?". Whether its dependencies are fine
+  # (ClamAV needs minutes to load) is what /api/v1/health reports, and it must not hold the
+  # site back.
+  api:
+    <<: *app
+    build: { context: .., target: api }
+    image: itp/api:${IMAGE_TAG:-latest}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/api/v1/health').then(()=>process.exit(0),()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *app
+    build: { context: .., target: worker }
+    image: itp/worker:${IMAGE_TAG:-latest}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+
+  web:
+    <<: *app
+    build: { context: .., target: web }
+    image: itp/web:${IMAGE_TAG:-latest}
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set in deploy/.env}
+      FILES_ADDRESS: ${FILES_ADDRESS:?set in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set in deploy/.env}
+      CADDY_HTTP_PORT: ${CADDY_HTTP_PORT:-80}
+      CADDY_HTTPS_PORT: ${CADDY_HTTPS_PORT:-443}
+      CADDY_LOCAL_CERTS: ${CADDY_LOCAL_CERTS:-}
+    ports:
+      - '${CADDY_HTTP_PORT:-80}:${CADDY_HTTP_PORT:-80}'
+      - '${CADDY_HTTPS_PORT:-443}:${CADDY_HTTPS_PORT:-443}'
+      - '${CADDY_HTTPS_PORT:-443}:${CADDY_HTTPS_PORT:-443}/udp'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      web: { condition: service_healthy }
+    networks: [internal]
+
+  # Daily encrypted database backup to another provider; monthly restore check (deploy/README.md).
+  backup:
+    build: { context: .., target: backup }
+    image: itp/backup:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: ${ENV_FILE:-.env}
+    environment:
+      BACKUP_WORK_DIR: /work
+      BACKUP_AGE_IDENTITY_FILE: ${BACKUP_AGE_IDENTITY_FILE:-}
+    volumes:
+      - backup-work:/work
+      # Optional: the private key, only if the monthly restore check runs on this server.
+      - ${BACKUP_AGE_IDENTITY_DIR:-./backup-key}:/run/backup-key:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [internal]
+
+networks:
+  internal:
+
+volumes:
+  postgres-data:
+  redis-data:
+  seaweedfs-data:
+  clamav-db:
+  caddy-data:
+  caddy-config:
+  backup-work:

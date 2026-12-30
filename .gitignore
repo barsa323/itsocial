@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# Орчны тохиргоо: нууц утгатай тул хэзээ ч commit хийхгүй
+.env
+.env.*
+!.env.example
+
+# Prisma-аас үүсгэдэг код
+packages/db/src/generated/
+
+# Тестийн үр дүн
+playwright-report/
+test-results/
+blob-report/
+
+.DS_Store
+Thumbs.db
+
+# Private key for backup restore checks (deploy/README.md)
+deploy/backup-key/

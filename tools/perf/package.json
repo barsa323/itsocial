@@ -1,0 +1,17 @@
+{
+  "name": "@itp/perf",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Speed measurements of step 6 (docs/PERFORMANCE.md). Local only: uses the itp_perf database.",
+  "scripts": {
+    "prepare-db": "node prepare.mjs",
+    "api": "node api-load.mjs",
+    "pages": "node page-load.mjs"
+  },
+  "dependencies": {
+    "@itp/config": "workspace:*",
+    "@node-rs/argon2": "^2.2.2",
+    "@playwright/test": "^1.66.1",
+    "pg": "^8.23.1"
+  }
+}
